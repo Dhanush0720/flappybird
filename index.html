@@ -1,0 +1,318 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Custom Flappy Game</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Press+Start+2P&display=swap" rel="stylesheet">
+    <style>
+        body {
+            font-family: 'Press Start 2P', cursive;
+            touch-action: manipulation; /* Prevents double-tap zoom on mobile */
+        }
+        canvas {
+            background-color: #87CEEB; /* Sky blue background */
+            display: block;
+            margin: 0 auto;
+            border-radius: 0.5rem;
+            box-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.1), 0 4px 6px -2px rgba(0, 0, 0, 0.05);
+        }
+        .custom-file-button {
+            background-color: #4CAF50; /* Green */
+            border: none;
+            color: white;
+            padding: 10px 20px;
+            text-align: center;
+            text-decoration: none;
+            display: inline-block;
+            font-size: 14px;
+            margin: 4px 2px;
+            cursor: pointer;
+            border-radius: 8px;
+            transition: background-color 0.3s;
+        }
+        .custom-file-button:hover {
+            background-color: #45a049;
+        }
+        input[type="file"] {
+            display: none;
+        }
+    </style>
+</head>
+<body class="bg-gray-900 text-white min-h-screen flex flex-col items-center justify-center p-4">
+
+    <div class="w-full max-w-sm mx-auto text-center">
+        <h1 class="text-4xl font-bold mb-4">Flappy Custom</h1>
+        <p class="mb-4 text-gray-400">Click or Tap to Fly!</p>
+        
+        <!-- Game Canvas -->
+        <canvas id="gameCanvas"></canvas>
+
+        <!-- Customization Controls -->
+        <div class="mt-6 flex flex-col sm:flex-row justify-center items-center gap-4">
+            <div>
+                <label for="birdImage" class="custom-file-button">Upload Bird Image</label>
+                <input type="file" id="birdImage" accept="image/*">
+                <p id="birdFileName" class="text-xs mt-1 text-gray-500">Default Bird</p>
+            </div>
+            <div>
+                <label for="crashSound" class="custom-file-button">Upload Crash Sound</label>
+                <input type="file" id="crashSound" accept="audio/*">
+                <p id="soundFileName" class="text-xs mt-1 text-gray-500">Default Sound</p>
+            </div>
+        </div>
+
+        <!-- Game Over Modal -->
+        <div id="gameOverModal" class="hidden fixed inset-0 bg-black bg-opacity-70 flex flex-col items-center justify-center">
+            <div class="bg-gray-800 p-8 rounded-lg text-center shadow-lg">
+                <h2 class="text-3xl font-bold text-red-500 mb-4">Game Over</h2>
+                <p class="text-xl mb-2">Your Score: <span id="finalScore">0</span></p>
+                <p class="text-xl mb-6">High Score: <span id="highScore">0</span></p>
+                <button id="restartButton" class="bg-blue-500 hover:bg-blue-700 text-white font-bold py-3 px-6 rounded-lg text-lg">
+                    Restart
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // --- DOM Elements ---
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        const birdImageInput = document.getElementById('birdImage');
+        const crashSoundInput = document.getElementById('crashSound');
+        const birdFileName = document.getElementById('birdFileName');
+        const soundFileName = document.getElementById('soundFileName');
+        const gameOverModal = document.getElementById('gameOverModal');
+        const finalScoreEl = document.getElementById('finalScore');
+        const highScoreEl = document.getElementById('highScore');
+        const restartButton = document.getElementById('restartButton');
+
+        // --- Game Configuration ---
+        let birdImg = new Image();
+        // Default bird: now using the provided URL
+        birdImg.src = 'https://image2url.com/images/1755619785973-abbe7d07-eb34-4260-ae81-e87ff5d5ff3b.png';
+        birdImg.onerror = function() {
+            // Fallback to the simple square if the image fails to load
+            console.error("Failed to load custom image. Using default.");
+            birdImg.src = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAAAXNSR0IArs4c6QAAAIRJREFUWEft1sENgCAMRFG3sA0sQis4gRXswhLswhYswRKEyEFCBv5vCAn/nEt25zYAAAAAAAAAAAAAAL8F8/v7G9YBD4Cg/gJ9QJ8fP/8/IB8QJgkJkYSECUJCZCEhgpAQmUhIICQkJiQkJiQkJiQkJiQkJiQkAAAAAAAAAAAAAADgdwE5lQZgE2s2GAAAAABJRU5ErkJggg==';
+        };
+        let crashSound = new Audio();
+        // Default sound: a simple pop
+        crashSound.src = 'data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA';
+
+        let birdX = 50;
+        let birdY = 150;
+        let birdVelocity = 0;
+        const BIRD_SIZE = 32;
+        const GRAVITY = 0.5;
+        const LIFT = -8;
+        
+        let pipeArray = [];
+        const PIPE_WIDTH = 60;
+        const PIPE_GAP = 150;
+        let pipeX = 0; // This will be updated in resetGame
+        let pipeY = 0; // This will be updated in generatePipes
+        
+        let score = 0;
+        let highScore = localStorage.getItem('flappyCustomHighScore') || 0;
+        let gameOver = false;
+        let gameStarted = false;
+
+        // --- Canvas Sizing ---
+        function resizeCanvas() {
+            const maxWidth = 400;
+            const maxHeight = 600;
+            const parentWidth = canvas.parentElement.clientWidth;
+            
+            canvas.width = Math.min(maxWidth, parentWidth - 20);
+            canvas.height = (canvas.width / maxWidth) * maxHeight;
+
+            // Recalculate pipe positions on resize if game is over
+            if (gameOver || !gameStarted) {
+                resetGame();
+            }
+        }
+
+        // --- Game State Management ---
+        function resetGame() {
+            birdY = canvas.height / 2;
+            birdVelocity = 0;
+            pipeArray = [];
+            score = 0;
+            gameOver = false;
+            gameStarted = false;
+            pipeX = canvas.width;
+            generatePipes();
+            gameOverModal.classList.add('hidden');
+            draw(); // Draw initial state
+        }
+
+        function triggerGameOver() {
+            if (gameOver) return;
+            crashSound.play();
+            gameOver = true;
+            gameStarted = false;
+            if (score > highScore) {
+                highScore = score;
+                localStorage.setItem('flappyCustomHighScore', highScore);
+            }
+            finalScoreEl.textContent = score;
+            highScoreEl.textContent = highScore;
+            gameOverModal.classList.remove('hidden');
+        }
+
+        // --- Event Listeners ---
+        function handleFlap() {
+            if (!gameStarted && !gameOver) {
+                gameStarted = true;
+            }
+            if (!gameOver) {
+                birdVelocity = LIFT;
+            }
+        }
+
+        window.addEventListener('resize', resizeCanvas);
+        document.addEventListener('keydown', (e) => {
+            if (e.code === 'Space') handleFlap();
+        });
+        canvas.addEventListener('mousedown', handleFlap);
+        canvas.addEventListener('touchstart', (e) => {
+            e.preventDefault(); // Prevent screen zoom
+            handleFlap();
+        });
+        restartButton.addEventListener('click', resetGame);
+
+        // File Upload Handlers
+        birdImageInput.addEventListener('change', (e) => {
+            const file = e.target.files[0];
+            if (file) {
+                const reader = new FileReader();
+                reader.onload = (event) => {
+                    birdImg.src = event.target.result;
+                };
+                reader.readAsDataURL(file);
+                birdFileName.textContent = file.name.length > 15 ? file.name.substring(0, 12) + '...' : file.name;
+            }
+        });
+
+        crashSoundInput.addEventListener('change', (e) => {
+            const file = e.target.files[0];
+            if (file) {
+                const reader = new FileReader();
+                reader.onload = (event) => {
+                    crashSound.src = event.target.result;
+                };
+                reader.readAsDataURL(file);
+                soundFileName.textContent = file.name.length > 15 ? file.name.substring(0, 12) + '...' : file.name;
+            }
+        });
+
+        // --- Pipe Logic ---
+        function generatePipes() {
+            // Calculate a random position for the gap
+            const topPipeHeight = Math.random() * (canvas.height - PIPE_GAP - 100) + 50;
+            const bottomPipeY = topPipeHeight + PIPE_GAP;
+
+            pipeArray.push({
+                x: canvas.width,
+                topHeight: topPipeHeight,
+                bottomY: bottomPipeY
+            });
+        }
+
+        // --- Main Game Loop ---
+        function update() {
+            if (gameOver) return;
+            if (!gameStarted) return;
+
+            // Bird physics
+            birdVelocity += GRAVITY;
+            birdY += birdVelocity;
+
+            // Collision with top/bottom
+            if (birdY + BIRD_SIZE > canvas.height || birdY < 0) {
+                triggerGameOver();
+            }
+
+            // Pipe movement and generation
+            if (pipeArray.length === 0 || pipeArray[pipeArray.length - 1].x < canvas.width - 200) {
+                generatePipes();
+            }
+            
+            for (let i = 0; i < pipeArray.length; i++) {
+                let p = pipeArray[i];
+                p.x -= 2;
+
+                // Collision with pipes
+                if (
+                    birdX < p.x + PIPE_WIDTH &&
+                    birdX + BIRD_SIZE > p.x &&
+                    (birdY < p.topHeight || birdY + BIRD_SIZE > p.bottomY)
+                ) {
+                    triggerGameOver();
+                }
+
+                // Score update
+                if (p.x + PIPE_WIDTH < birdX && !p.passed) {
+                    score++;
+                    p.passed = true;
+                }
+            }
+            
+            // Remove off-screen pipes
+            pipeArray = pipeArray.filter(p => p.x + PIPE_WIDTH > 0);
+        }
+
+        function draw() {
+            // Clear canvas
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+            // Draw bird
+            ctx.drawImage(birdImg, birdX, birdY, BIRD_SIZE, BIRD_SIZE);
+
+            // Draw pipes
+            ctx.fillStyle = '#2E8B57'; // Sea green for pipes
+            for (let i = 0; i < pipeArray.length; i++) {
+                let p = pipeArray[i];
+                // Top pipe
+                ctx.fillRect(p.x, 0, PIPE_WIDTH, p.topHeight);
+                // Bottom pipe
+                ctx.fillRect(p.x, p.bottomY, PIPE_WIDTH, canvas.height - p.bottomY);
+            }
+
+            // Draw score
+            ctx.fillStyle = '#fff';
+            ctx.font = '30px "Press Start 2P"';
+            ctx.strokeStyle = '#000';
+            ctx.lineWidth = 4;
+            ctx.strokeText(score, canvas.width / 2 - 15, 50);
+            ctx.fillText(score, canvas.width / 2 - 15, 50);
+            
+            // Draw start message
+            if (!gameStarted && !gameOver) {
+                ctx.font = '16px "Press Start 2P"';
+                ctx.textAlign = 'center';
+                ctx.strokeText("Click to Start", canvas.width / 2, canvas.height / 2);
+                ctx.fillText("Click to Start", canvas.width / 2, canvas.height / 2);
+                ctx.textAlign = 'left'; // Reset alignment
+            }
+        }
+
+        function gameLoop() {
+            update();
+            draw();
+            requestAnimationFrame(gameLoop);
+        }
+
+        // --- Initial Setup ---
+        window.onload = () => {
+            resizeCanvas();
+            resetGame(); // Sets initial state and draws it
+            gameLoop();
+        };
+
+    </script>
+</body>
+</html>
